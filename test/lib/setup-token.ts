@@ -15,6 +15,7 @@ import Keyv from 'keyv';
 import { KeyvFile } from 'keyv-file';
 import * as path from 'path';
 import { requiredEnv } from 'portable-env';
+import { fileURLToPath } from 'url';
 import { LoopbackOAuthProvider } from '../../src/providers/loopback-oauth.ts';
 import { createConfig } from '../../src/setup/config.ts';
 import { GOOGLE_SCOPE } from './constants.ts';
@@ -182,7 +183,7 @@ async function setupToken(): Promise<void> {
 }
 
 // Run if executed directly
-if (import.meta.main) {
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
   setupToken()
     .then(() => {
       process.exit(0);

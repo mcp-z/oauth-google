@@ -23,8 +23,6 @@ describe('DCR Integration Test (Google)', () => {
       this.skip();
     }
 
-    this.timeout(120000); // 2 minutes for manual OAuth flow
-
     // DCR credentials - completely separate from loopback credentials
     // Google Web app clients require client_secret for non-loopback redirect URIs
     const clientId = requiredEnv('GOOGLE_TEST_DCR_CLIENT_ID');
@@ -113,8 +111,6 @@ describe('DCR Integration Test (Google)', () => {
       console.log('\n⚠️  Skipped: Set TEST_INCLUDE_MANUAL=true to run expired token re-auth test\n');
       this.skip();
     }
-
-    this.timeout(120000); // 2 minutes for manual OAuth flow
 
     // DCR credentials - completely separate from loopback credentials
     const clientId = requiredEnv('GOOGLE_TEST_DCR_CLIENT_ID');
