@@ -10,7 +10,7 @@
  */
 
 import '../../lib/env-loader.ts';
-import { addAccount, type CachedToken, createAccountKey, createLoopback, createServiceKey, getActiveAccount, getToken, removeAccount, setActiveAccount } from '@mcp-z/oauth';
+import { addAccount, type CachedToken, createAccountKey, createLoopback, createServiceKey, removeAccount, setActiveAccount } from '@mcp-z/oauth';
 import { AuthRequiredError, type EnrichedExtra, LoopbackOAuthProvider, type ToolModule } from '@mcp-z/oauth-google';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import assert from 'assert';
@@ -19,6 +19,7 @@ import Keyv from 'keyv';
 import { KeyvFile } from 'keyv-file';
 import * as path from 'path';
 import { z } from 'zod';
+import { assertAuthRequired } from '../../lib/assert-auth-required.ts';
 import { createConfig } from '../../lib/config.ts';
 import { GOOGLE_SCOPE } from '../../lib/constants.ts';
 import { createTestExtra, logger } from '../../lib/test-utils.ts';
@@ -160,18 +161,6 @@ function createCapturingTool<T>(capture: (extra: EnrichedExtra) => T): { capture
 // Type aliases for handler functions
 type Handler = (args: unknown, extra: unknown) => Promise<unknown>;
 type AuthRequiredHandler = (args: unknown, extra: unknown) => Promise<{ structuredContent?: { result?: { type?: string } } }>;
-
-// Test-only provider to force auth_required without interactive OAuth.
-// Exception to no-mocks rule: this isolates middleware error handling deterministically.
-class AuthRequiredLoopbackProvider extends LoopbackOAuthProvider {
-  async getAccessToken(): Promise<string> {
-    throw new AuthRequiredError({
-      kind: 'auth_url',
-      provider: 'service-a',
-      url: 'https://example.test/auth',
-    });
-  }
-}
 
 // ============================================================================
 // Basic Functionality Tests
@@ -543,47 +532,33 @@ describe('LoopbackOAuthProvider Middleware - Multi-Account Switching', () => {
   });
 
   it('handles account switching with null intermediate state', async () => {
-    class ConditionalAuthProvider extends LoopbackOAuthProvider {
-      async getAccessToken(accountId?: string): Promise<string> {
-        const effectiveAccountId = accountId ?? (await getActiveAccount(sharedTokenStore, { service: 'service-a' }));
-        if (effectiveAccountId) {
-          const token = await getToken<CachedToken>(sharedTokenStore, { accountId: effectiveAccountId, service: 'service-a' });
-          if (token?.accessToken) {
-            return token.accessToken;
-          }
-        }
-        throw new AuthRequiredError({
-          kind: 'auth_url',
-          provider: 'service-a',
-          url: 'https://example.test/auth',
-        });
-      }
-    }
-
-    const middleware = new ConditionalAuthProvider({
+    // Its own store, so the accounts seeded here cannot leak into the shared one other tests read.
+    const store = new Keyv();
+    const middleware = new LoopbackOAuthProvider({
       service: 'service-a',
       clientId: config.clientId,
       clientSecret: config.clientSecret || undefined,
       scope: GOOGLE_SCOPE,
       headless: true,
       logger,
-      tokenStore: sharedTokenStore,
+      tokenStore: store,
     }).authMiddleware();
 
-    await sharedTokenStore.set(createAccountKey('token', { accountId: 'user-a@example.com', service: 'service-a' }), realTokenData);
-    await addAccount(sharedTokenStore, { service: 'service-a', accountId: 'user-a@example.com' });
-    await sharedTokenStore.set(createAccountKey('token', { accountId: 'user-b@example.com', service: 'service-a' }), realTokenData);
+    await store.set(createAccountKey('token', { accountId: 'user-a@example.com', service: 'service-a' }), realTokenData);
+    await addAccount(store, { service: 'service-a', accountId: 'user-a@example.com' });
+    await store.set(createAccountKey('token', { accountId: 'user-b@example.com', service: 'service-a' }), realTokenData);
 
     const { toolModule } = createCapturingTool((e) => e.authContext.accountId);
     const wrapped = middleware.withToolAuth(toolModule);
 
     await (wrapped.handler as Handler)({}, { ...createTestExtra(), _meta: { accountId: 'user-a@example.com' } });
-    await removeAccount(sharedTokenStore, { service: 'service-a', accountId: 'user-a@example.com' });
+    await removeAccount(store, { service: 'service-a', accountId: 'user-a@example.com' });
 
     const resultNoAccount = await (wrapped.handler as AuthRequiredHandler)({}, createTestExtra());
     assert.strictEqual(resultNoAccount.structuredContent?.result?.type, 'auth_required');
+    assertAuthRequired(resultNoAccount, { service: 'service-a', clientId: config.clientId });
 
-    await addAccount(sharedTokenStore, { service: 'service-a', accountId: 'user-b@example.com' });
+    await addAccount(store, { service: 'service-a', accountId: 'user-b@example.com' });
     await (wrapped.handler as Handler)({}, { ...createTestExtra(), _meta: { accountId: 'user-b@example.com' } });
   });
 
@@ -667,8 +642,9 @@ describe('LoopbackOAuthProvider Middleware - Multi-Account Switching', () => {
 // ============================================================================
 
 describe('LoopbackOAuthProvider Middleware - Error Handling', () => {
+  // The real provider with an empty store for 'service-a': headless, it answers with its own auth_url descriptor.
   const createAuthRequiredProvider = () =>
-    new AuthRequiredLoopbackProvider({
+    new LoopbackOAuthProvider({
       service: 'service-a',
       clientId: config.clientId,
       clientSecret: config.clientSecret || undefined,
@@ -694,6 +670,7 @@ describe('LoopbackOAuthProvider Middleware - Error Handling', () => {
     const result = await (toolModule.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({}, createTestExtra());
     assert.ok(result.structuredContent);
     assert.strictEqual((result.structuredContent as { result?: { type: string } }).result?.type, 'auth_required', 'Should return auth_required when token is missing');
+    assertAuthRequired(result, { service: 'service-a', clientId: config.clientId });
   });
 
   it('throws error when no active account is set', async () => {
@@ -704,6 +681,7 @@ describe('LoopbackOAuthProvider Middleware - Error Handling', () => {
     const result = await (wrapped.handler as AuthRequiredHandler)({}, createTestExtra());
     assert.ok(result.structuredContent);
     assert.strictEqual(result.structuredContent.result?.type, 'auth_required');
+    assertAuthRequired(result, { service: 'service-a', clientId: config.clientId });
   });
 
   it('throws error when active account has no token', async () => {
@@ -716,6 +694,7 @@ describe('LoopbackOAuthProvider Middleware - Error Handling', () => {
     const result = await (wrapped.handler as AuthRequiredHandler)({}, createTestExtra());
     assert.ok(result.structuredContent);
     assert.strictEqual(result.structuredContent.result?.type, 'auth_required');
+    assertAuthRequired(result, { service: 'service-a', clientId: config.clientId });
   });
 
   it('backchannel override with invalid account fails gracefully', async () => {
@@ -725,6 +704,7 @@ describe('LoopbackOAuthProvider Middleware - Error Handling', () => {
 
     const result = await (wrapped.handler as AuthRequiredHandler)({}, { ...createTestExtra(), _meta: { accountId: 'invalid@example.com' } });
     assert.strictEqual(result.structuredContent?.result?.type, 'auth_required');
+    assertAuthRequired(result, { service: 'service-a', clientId: config.clientId });
   });
 
   it('rejects unauthorized account access (security)', async () => {
@@ -733,9 +713,11 @@ describe('LoopbackOAuthProvider Middleware - Error Handling', () => {
 
     const bobResult = await (wrapped.handler as AuthRequiredHandler)({}, { ...createTestExtra(), _meta: { accountId: 'user-b@example.com' } });
     assert.strictEqual(bobResult.structuredContent?.result?.type, 'auth_required');
+    assertAuthRequired(bobResult, { service: 'service-a', clientId: config.clientId });
 
     const aliceResult = await (wrapped.handler as AuthRequiredHandler)({}, { ...createTestExtra(), _meta: { accountId: 'user-a@example.com' } });
     assert.strictEqual(aliceResult.structuredContent?.result?.type, 'auth_required');
+    assertAuthRequired(aliceResult, { service: 'service-a', clientId: config.clientId });
   });
 });
 

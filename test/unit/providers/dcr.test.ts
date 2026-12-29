@@ -2,8 +2,8 @@
  * DcrOAuthProvider Tests
  *
  * Tests for the DcrOAuthProvider class which implements stateless OAuth 2.0 for
- * Dynamic Client Registration scenarios, and for authMiddleware() which validates
- * bearer token extraction, token verification, auth context enrichment, and error handling.
+ * Dynamic Client Registration scenarios. authMiddleware() is covered, against the
+ * saved test account, in test/integration/dcr-middleware.test.ts.
  *
  * Security Model: Stateless provider receives tokens from context (HTTP bearer auth):
  * - Receives bearer tokens from HTTP Authorization header
@@ -13,20 +13,15 @@
 
 import '../../lib/env-loader.ts';
 import type { ProviderTokens } from '@mcp-z/oauth';
-import { DcrOAuthProvider, type EnrichedExtra, type ToolModule } from '@mcp-z/oauth-google';
-import type { CallToolResult } from '@modelcontextprotocol/server';
+import { DcrOAuthProvider } from '@mcp-z/oauth-google';
 import assert from 'assert';
-import express from 'express';
-import type { Server } from 'http';
 import Keyv from 'keyv';
 import { KeyvFile } from 'keyv-file';
 import * as path from 'path';
 import { requiredEnv } from 'portable-env';
-import { z } from 'zod';
 import { createConfig } from '../../lib/config.ts';
 import { GOOGLE_SCOPE } from '../../lib/constants.ts';
-import { listenOnFreePort } from '../../lib/listen-on-free-port.ts';
-import { createTestExtra, logger } from '../../lib/test-utils.ts';
+import { logger } from '../../lib/test-utils.ts';
 
 const config = createConfig();
 
@@ -38,91 +33,7 @@ const createMockTokens = (): ProviderTokens => ({
   scope: GOOGLE_SCOPE,
 });
 
-// Set from the address the test server bound in startTestServer
-let BASE_URL = '';
-let VERIFY_ENDPOINT = '';
-
-// Mock provider tokens for testing
-const mockProviderTokens: ProviderTokens = {
-  accessToken: 'mock_provider_access_token',
-  refreshToken: 'mock_provider_refresh_token',
-  expiresAt: Date.now() + 3600000,
-  scope: 'https://www.googleapis.com/auth/gmail.readonly',
-};
-
-// The provider reads the bearer token off the web Request the v2 context carries.
-const extraWithAuth = (authorization?: string) =>
-  createTestExtra({
-    http: { req: new Request(BASE_URL, { method: 'POST', ...(authorization ? { headers: { authorization } } : {}) }) },
-  });
-
-// Simple test tool for middleware validation
-const testTool = {
-  name: 'test-tool',
-  config: {
-    title: 'Test Tool',
-    description: 'Tool for testing authMiddleware',
-    inputSchema: z.object({ message: z.string() }),
-    outputSchema: z.object({ result: z.string() }),
-  },
-  handler: async (_args: unknown, extra: unknown) => {
-    // Handler expects authContext to be present
-    assert.ok((extra as EnrichedExtra).authContext, 'authContext should be present');
-    assert.ok((extra as EnrichedExtra).authContext.auth, 'auth should be present');
-
-    return {
-      content: [{ type: 'text', text: JSON.stringify({ result: 'success' }) }],
-      structuredContent: { result: 'success' },
-    };
-  },
-} satisfies ToolModule;
-
-// Create minimal HTTP server for verify endpoint
-let testServer: Server | undefined;
-const validBearerToken = 'valid_dcr_token';
-let verifyCalls = 0;
-
-async function startTestServer(): Promise<void> {
-  const app = express();
-  app.use(express.json());
-
-  // Mock /oauth/verify endpoint
-  app.get('/oauth/verify', (req, res) => {
-    verifyCalls++;
-    const authHeader = req.headers.authorization;
-
-    if (!authHeader) {
-      return res.status(401).json({ error: 'missing_token' });
-    }
-
-    const token = authHeader.replace(/^Bearer\s+/i, '');
-
-    if (token === validBearerToken) {
-      return res.json({ providerTokens: mockProviderTokens });
-    }
-
-    return res.status(401).json({ error: 'invalid_token' });
-  });
-
-  const bound = await listenOnFreePort(app, '127.0.0.1');
-  testServer = bound.server;
-  BASE_URL = `http://127.0.0.1:${bound.port}`;
-  VERIFY_ENDPOINT = `${BASE_URL}/oauth/verify`;
-}
-
-function stopTestServer(): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!testServer) {
-      resolve();
-      return;
-    }
-
-    testServer.close((err) => {
-      if (err) reject(err);
-      else resolve();
-    });
-  });
-}
+const _VERIFY_ENDPOINT = '';
 
 it('DcrOAuthProvider - toAuthProvider creates a provider that mints the supplied token', async () => {
   const provider = new DcrOAuthProvider({
@@ -258,7 +169,13 @@ describe('DcrOAuthProvider - Integration with Google APIs', () => {
     const email = await provider.getUserEmail(refreshedTokens);
     assert.ok(email, 'Should get user email with refreshed token');
     assert.ok(email.includes('@'), 'Email should be valid format');
-    console.log(`✅ Verified - user email: ${email}`);
+    console.log('✅ Verified user email');
+
+    // The toAuthProvider() renewal path: expired tokens carrying the real saved refresh token get a new access token.
+    // Google keeps the refresh token valid across access renewals, so the one saved above stays current.
+    const expired = { accessToken: 'expired-access-token', refreshToken: refreshedTokens.refreshToken ?? storedTokens.providerRefreshToken, expiresAt: Date.now() - 1000 };
+    const renewed = await provider.toAuthProvider(expired).getAccessToken();
+    assert.ok(renewed && renewed !== expired.accessToken, 'toAuthProvider should renew an expired token with the real refresh token');
   });
 
   it('should fail refresh with invalid token', async () => {
@@ -283,185 +200,5 @@ describe('DcrOAuthProvider - Integration with Google APIs', () => {
       'Should throw error for invalid refresh token'
     );
     console.log('✅ Invalid refresh token correctly rejected by Google');
-  });
-});
-
-describe('DcrOAuthProvider.authMiddleware()', () => {
-  let provider: DcrOAuthProvider;
-  let originalGetUserEmail: (tokens: ProviderTokens) => Promise<string>;
-
-  before(async () => {
-    await startTestServer();
-
-    provider = new DcrOAuthProvider({
-      clientId: 'test-client-id',
-      clientSecret: 'test-client-secret',
-      scope: 'https://www.googleapis.com/auth/gmail.readonly',
-      verifyEndpoint: VERIFY_ENDPOINT,
-      logger,
-    });
-
-    // Save original getUserEmail method
-    originalGetUserEmail = provider.getUserEmail.bind(provider);
-  });
-
-  after(async () => {
-    await stopTestServer();
-  });
-
-  beforeEach(() => {
-    // Stub getUserEmail to avoid real API calls in tests
-    provider.getUserEmail = async (_tokens) => 'test@example.com';
-  });
-
-  afterEach(() => {
-    // Restore original method after each test
-    provider.getUserEmail = originalGetUserEmail;
-  });
-
-  it('throws error when Authorization header missing', async () => {
-    const middleware = provider.authMiddleware();
-    const wrappedTool = middleware.withToolAuth(testTool);
-
-    const extra = extraWithAuth(); // No Authorization header
-
-    try {
-      await (wrappedTool.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({ message: 'test' }, extra);
-      assert.fail('Should have thrown error');
-    } catch (error) {
-      assert.ok(error instanceof Error);
-      assert.ok(error.message.includes('Authorization') || error.message.includes('bearer'), `Expected auth error, got: ${error.message}`);
-    }
-  });
-
-  it('throws error when bearer token is invalid', async () => {
-    const middleware = provider.authMiddleware();
-    const wrappedTool = middleware.withToolAuth(testTool);
-
-    const extra = extraWithAuth('Bearer invalid_token_12345');
-
-    try {
-      await (wrappedTool.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({ message: 'test' }, extra);
-      assert.fail('Should have thrown error');
-    } catch (error) {
-      assert.ok(error instanceof Error);
-      assert.ok(error.message.includes('verification failed') || error.message.includes('401'), `Expected verification error, got: ${error.message}`);
-    }
-  });
-
-  it('enriches extra with authContext when token is valid', async () => {
-    const middleware = provider.authMiddleware();
-    const wrappedTool = middleware.withToolAuth(testTool);
-
-    const extra = extraWithAuth(`Bearer ${validBearerToken}`);
-
-    // Tool handler validates authContext presence (will throw if missing)
-    const result = await (wrappedTool.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({ message: 'test' }, extra);
-
-    assert.ok(result);
-    assert.strictEqual((result.structuredContent as { result?: string }).result, 'success');
-  });
-
-  it('extracts bearer token from authInfo when present', async () => {
-    const middleware = provider.authMiddleware();
-    const wrappedTool = middleware.withToolAuth(testTool);
-
-    // SDK already extracted and validated the token; no Authorization header to fall back to
-    const extra = createTestExtra({ http: { authInfo: { token: validBearerToken, clientId: 'test-client', scopes: [] } } });
-
-    // Tool handler validates authContext presence (will throw if missing)
-    const result = await (wrappedTool.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({ message: 'test' }, extra);
-
-    assert.ok(result);
-    assert.strictEqual((result.structuredContent as { result?: string }).result, 'success');
-  });
-
-  it('uses the provider tokens the bearer gate supplied without a second verify call', async () => {
-    const middleware = provider.authMiddleware();
-    const wrappedTool = middleware.withToolAuth(testTool);
-    const extra = createTestExtra({
-      http: {
-        req: new Request('http://test.local'),
-        // A token the verify endpoint does not know: only the gate's providerTokens can make this succeed.
-        authInfo: { token: 'known-only-to-the-gate', clientId: 'test-client', scopes: [], providerTokens: mockProviderTokens } as { token: string; clientId: string; scopes: string[] },
-      },
-    });
-
-    const before = verifyCalls;
-    const result = await (wrappedTool.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({ message: 'test' }, extra);
-
-    assert.strictEqual((result.structuredContent as { result?: string }).result, 'success');
-    assert.strictEqual(verifyCalls, before, 'no verify request may be made');
-  });
-
-  it('verifies through the verify endpoint when no gate supplied provider tokens', async () => {
-    const middleware = provider.authMiddleware();
-    const wrappedTool = middleware.withToolAuth(testTool);
-    const extra = createTestExtra({
-      http: { req: new Request('http://test.local', { headers: { authorization: `Bearer ${validBearerToken}` } }) },
-    });
-
-    const before = verifyCalls;
-    await (wrappedTool.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({ message: 'test' }, extra);
-    assert.strictEqual(verifyCalls, before + 1);
-
-    const unknown = createTestExtra({
-      http: { req: new Request('http://test.local', { headers: { authorization: 'Bearer unknown-token' } }) },
-    });
-    await assert.rejects((wrappedTool.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({ message: 'test' }, unknown), /Token verification failed/);
-  });
-
-  it('handles case-insensitive Bearer prefix', async () => {
-    const middleware = provider.authMiddleware();
-    const wrappedTool = middleware.withToolAuth(testTool);
-
-    // Test lowercase 'bearer'
-    const extraLower = extraWithAuth(`bearer ${validBearerToken}`);
-
-    const resultLower = await (wrappedTool.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({ message: 'test' }, extraLower);
-    assert.ok(resultLower);
-
-    // Test mixed case 'BeArEr'
-    const extraMixed = extraWithAuth(`BeArEr ${validBearerToken}`);
-
-    const resultMixed = await (wrappedTool.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({ message: 'test' }, extraMixed);
-    assert.ok(resultMixed);
-  });
-
-  it('auth provider can get access token from provider tokens', async () => {
-    const auth = provider.toAuthProvider(mockProviderTokens);
-
-    const token = await auth.getAccessToken();
-
-    assert.ok(token);
-    assert.strictEqual(token, mockProviderTokens.accessToken);
-  });
-
-  it('sets accountId to user email from getUserEmail()', async () => {
-    const testEmail = 'user@gmail.com';
-
-    // Override the beforeEach stub with a specific email
-    provider.getUserEmail = async (_tokens) => testEmail;
-
-    const middleware = provider.authMiddleware();
-
-    // Create tool that captures accountId
-    let capturedAccountId: string | undefined;
-    const captureTool = {
-      name: 'capture-tool',
-      config: testTool.config,
-      handler: async (_args: unknown, extra: unknown) => {
-        capturedAccountId = (extra as EnrichedExtra).authContext.accountId;
-        return { content: [], structuredContent: { result: 'ok' } };
-      },
-    } satisfies ToolModule;
-
-    const wrappedTool = middleware.withToolAuth(captureTool);
-
-    const extra = extraWithAuth(`Bearer ${validBearerToken}`);
-
-    await (wrappedTool.handler as (args: unknown, extra: unknown) => Promise<CallToolResult>)({ message: 'test' }, extra);
-
-    assert.strictEqual(capturedAccountId, testEmail, 'accountId should be user email');
   });
 });

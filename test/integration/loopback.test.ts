@@ -23,7 +23,7 @@ import { KeyvFile } from 'keyv-file';
 import * as path from 'path';
 import { LoopbackOAuthProvider } from '../../src/index.ts';
 import type { EnrichedExtra } from '../../src/types.ts';
-import { AuthRequiredError } from '../../src/types.ts';
+import { assertAuthRequired } from '../lib/assert-auth-required.ts';
 import { createConfig } from '../lib/config.ts';
 import { GOOGLE_SCOPE } from '../lib/constants.ts';
 import { driveFor, gmailFor, sheetsFor } from '../lib/google-clients.ts';
@@ -34,18 +34,6 @@ const config = createConfig();
 
 // Use isolated test token directory
 const tokenStorePath = path.join(process.cwd(), '.tokens/test');
-
-// Test-only provider to force auth_required without interactive OAuth.
-// Exception to no-mocks rule: this isolates middleware error handling deterministically.
-class AuthRequiredLoopbackProvider extends LoopbackOAuthProvider {
-  async getAccessToken(): Promise<string> {
-    throw new AuthRequiredError({
-      kind: 'auth_url',
-      provider: 'service-a',
-      url: 'https://example.test/auth',
-    });
-  }
-}
 
 describe('LoopbackOAuthProvider Integration Tests', () => {
   describe('Google APIs Integration', () => {
@@ -257,7 +245,7 @@ describe('LoopbackOAuthProvider Integration Tests', () => {
       it('handles missing tokens gracefully (auth_required)', async () => {
         // Create provider with empty token store
         const tokenStore = new Keyv(); // In-memory empty store
-        const invalidAuthProvider = new AuthRequiredLoopbackProvider({
+        const invalidAuthProvider = new LoopbackOAuthProvider({
           service: 'service-a',
           clientId: config.clientId,
           clientSecret: config.clientSecret || undefined,
@@ -287,6 +275,7 @@ describe('LoopbackOAuthProvider Integration Tests', () => {
         const result = await wrappedHandler({}, createTestExtra());
         assert.ok((result as { structuredContent?: unknown }).structuredContent, 'Should return structuredContent');
         assert.strictEqual(((result as { structuredContent?: { result?: { type?: string } } }).structuredContent as { result?: { type: string } }).result?.type, 'auth_required', 'Should return auth_required');
+        assertAuthRequired(result, { service: 'service-a', clientId: config.clientId });
       });
 
       it('handles backchannel override with missing account (auth_required)', async () => {
@@ -302,7 +291,7 @@ describe('LoopbackOAuthProvider Integration Tests', () => {
           config: { outputSchema: testSchema },
           handler: testHandler,
         } as unknown as ToolModule;
-        const enhancedToolModule = new AuthRequiredLoopbackProvider({
+        const enhancedToolModule = new LoopbackOAuthProvider({
           service: 'service-a',
           clientId: config.clientId,
           clientSecret: config.clientSecret || undefined,
@@ -318,6 +307,7 @@ describe('LoopbackOAuthProvider Integration Tests', () => {
         const result = await wrappedHandler({}, createTestExtra({ _meta: { accountId: 'nonexistent@gmail.com' } }));
         assert.ok((result as { structuredContent?: unknown }).structuredContent, 'Should return structuredContent');
         assert.strictEqual(((result as { structuredContent?: { result?: { type?: string } } }).structuredContent as { result?: { type: string } }).result?.type, 'auth_required', 'Should return auth_required for missing account');
+        assertAuthRequired(result, { service: 'service-a', clientId: config.clientId });
       });
     });
   });
