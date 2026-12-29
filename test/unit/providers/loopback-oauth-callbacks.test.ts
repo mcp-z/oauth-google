@@ -9,7 +9,7 @@ import type { AddressInfo } from 'net';
 import { createConfig } from '../../lib/config.ts';
 import { assertRejected, waitOn } from '../../lib/oauth-callback-helpers.ts';
 import { logger } from '../../lib/test-utils.ts';
-import { waitFor } from '../../lib/wait-for.ts';
+import waitFor from '../../lib/wait-for.ts';
 
 const config = createConfig();
 const baseConfig = { service: 'gmail' as const, clientId: config.clientId, ...(config.clientSecret && { clientSecret: config.clientSecret }), scope: 'openid', headless: false };
@@ -158,7 +158,7 @@ describe('unit/loopback-oauth-callbacks', () => {
       const cancelled = await fetch(`${callbackBase}/oauth/callback?error=access_denied&state=${state}`);
       await cancelled.text();
       assert.strictEqual(cancelled.status, 400);
-      await waitFor(() => outcome.settled);
+      await waitFor('the loopback outcome to settle', () => (outcome.settled ? true : undefined));
       assertRejected(outcome, /^OAuth error: access_denied$/);
     }
 
@@ -188,7 +188,7 @@ describe('unit/loopback-oauth-callbacks', () => {
         const { state, outcome } = await startPersistentSignIn();
 
         provider.failOAuthCallback({ state, error: 'access_denied', errorDescription: 'The user denied access' });
-        await waitFor(() => outcome.settled);
+        await waitFor('the loopback outcome to settle', () => (outcome.settled ? true : undefined));
 
         assertRejected(outcome, /^OAuth error: access_denied: The user denied access$/);
       });
@@ -197,7 +197,7 @@ describe('unit/loopback-oauth-callbacks', () => {
         const { state, outcome } = await startPersistentSignIn();
 
         provider.failOAuthCallback({ state, error: 'access_denied' });
-        await waitFor(() => outcome.settled);
+        await waitFor('the loopback outcome to settle', () => (outcome.settled ? true : undefined));
 
         assertRejected(outcome, /^OAuth error: access_denied$/);
       });
@@ -206,7 +206,7 @@ describe('unit/loopback-oauth-callbacks', () => {
         const { state, outcome } = await startPersistentSignIn();
 
         provider.failOAuthCallback({ state });
-        await waitFor(() => outcome.settled);
+        await waitFor('the loopback outcome to settle', () => (outcome.settled ? true : undefined));
 
         assertRejected(outcome, /^No authorization code received$/);
       });
