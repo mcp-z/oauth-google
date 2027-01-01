@@ -458,6 +458,7 @@ export class LoopbackOAuthProvider implements OAuth2TokenStorageProvider {
    */
   private createOAuthCallbackServer(args: {
     callbackPath: string;
+    expectedState: string;
     finalRedirectUri: () => string; // resolved after listen
     onDone: () => void;
     onError: (err: unknown) => void;
@@ -487,6 +488,13 @@ export class LoopbackOAuthProvider implements OAuth2TokenStorageProvider {
         const error = url.searchParams.get('error');
         const state = url.searchParams.get('state');
 
+        // Ignore callbacks with a missing or mismatched state so a stray or forged request cannot abort the active flow.
+        if (!state || state !== args.expectedState) {
+          res.writeHead(400, { 'Content-Type': 'text/html' });
+          res.end(getErrorTemplate('Invalid or missing OAuth state'));
+          return;
+        }
+
         if (error) {
           res.writeHead(400, { 'Content-Type': 'text/html' });
           res.end(getErrorTemplate(error));
@@ -499,13 +507,6 @@ export class LoopbackOAuthProvider implements OAuth2TokenStorageProvider {
           res.writeHead(400, { 'Content-Type': 'text/html' });
           res.end(getErrorTemplate('No authorization code received'));
           args.onError(new Error('No authorization code received'));
-          return;
-        }
-
-        if (!state) {
-          res.writeHead(400, { 'Content-Type': 'text/html' });
-          res.end(getErrorTemplate('Missing state parameter in OAuth callback'));
-          args.onError(new Error('Missing state parameter in OAuth callback'));
           return;
         }
 
@@ -605,6 +606,7 @@ export class LoopbackOAuthProvider implements OAuth2TokenStorageProvider {
     // Create ephemeral server with OS-assigned port (RFC 8252)
     server = this.createOAuthCallbackServer({
       callbackPath,
+      expectedState: stateId,
       finalRedirectUri: () => finalRedirectUri,
       onDone: () => {
         server?.close();
@@ -812,16 +814,7 @@ export class LoopbackOAuthProvider implements OAuth2TokenStorageProvider {
         const ensureAuthenticatedOrThrow = async () => {
           try {
             // Check for backchannel override via _meta.accountId
-            let accountId: string | undefined;
-            try {
-              accountId = (extra as { _meta?: { accountId?: string } })._meta?.accountId ?? (await getActiveAccount(tokenStore, { service }));
-            } catch (error) {
-              if (error instanceof Error && (((error as { code?: string }).code === 'REQUIRES_AUTHENTICATION' || error.name === 'AccountManagerError') as boolean)) {
-                accountId = undefined;
-              } else {
-                throw error;
-              }
-            }
+            const accountId = (extra as { _meta?: { accountId?: string } })._meta?.accountId ?? (await getActiveAccount(tokenStore, { service }));
 
             await this.getAccessToken(accountId);
 

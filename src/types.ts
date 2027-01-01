@@ -4,7 +4,7 @@
  */
 
 // Shared types from base @mcp-z/oauth package
-import type { AccessToken, AuthFlowDescriptor, AuthorizationCode, CachedToken, DcrClientInformation, DcrClientMetadata, Logger, OAuth2TokenStorageProvider, ProviderTokens, RegisteredClient, ToolHandler, ToolModule, UserAuthProvider } from '@mcp-z/oauth';
+import type { AuthFlowDescriptor, AuthorizationServerBearerAuth, AuthorizationServerConfig, CachedToken, Logger, OAuth2TokenStorageProvider, ProviderAccess, TokenExchangeSettings, ToolHandler, ToolModule, VerifiedToken } from '@mcp-z/oauth';
 import type { ServerContext } from '@modelcontextprotocol/server';
 import type { Keyv } from 'keyv';
 
@@ -12,7 +12,7 @@ import type { Keyv } from 'keyv';
 export { AuthRequiredError } from '@mcp-z/oauth';
 // Re-export only essential shared types for public API
 // Re-export additional types for internal package use
-export type { AccessToken, AuthFlowDescriptor, AuthorizationCode, CachedToken, DcrClientInformation, DcrClientMetadata, Logger, OAuth2TokenStorageProvider, ProviderTokens, RegisteredClient, ServerContext, ToolHandler, ToolModule, UserAuthProvider };
+export type { AuthFlowDescriptor, AuthorizationServerBearerAuth, AuthorizationServerConfig, CachedToken, Logger, OAuth2TokenStorageProvider, ProviderAccess, ServerContext, TokenExchangeSettings, ToolHandler, ToolModule, VerifiedToken };
 
 /**
  * Google service types that support OAuth
@@ -26,59 +26,27 @@ export type GoogleService = string;
 // =============================================================================
 
 /**
- * OAuth client configuration for upstream provider
+ * Google OAuth configuration, as `parseConfig` reads it: the sign-in method and what that method needs.
  * @public
  */
-export interface OAuthClientConfig {
-  /** OAuth client ID for upstream provider */
-  clientId: string;
-  /** OAuth client secret (optional for some flows) */
-  clientSecret?: string;
-}
-
-/**
- * Google OAuth configuration interface.
- * @public
- */
-export interface OAuthConfig {
-  clientId: string;
-  /** Optional for public clients */
-  clientSecret?: string;
-  auth: 'loopback-oauth' | 'service-account' | 'dcr';
-  /** No browser interaction when true */
-  headless: boolean;
-  /** Defaults to ephemeral loopback */
-  redirectUri?: string;
-  /** Required when auth === 'service-account' */
-  serviceAccountKeyFile?: string;
-}
-
-/**
- * DCR configuration for dynamic client registration
- * @public
- */
-export interface DcrConfig {
-  /**
-   * DCR mode: self-hosted (runs own OAuth server) or external (uses Auth0/Stitch)
-   * @deprecated Ignored: no mcp-z server reads this field. Parsing is unchanged.
-   */
-  mode: 'self-hosted' | 'external';
-  /**
-   * External verification endpoint URL (required for external mode)
-   * @deprecated Ignored: no mcp-z server reads this field. Parsing is unchanged.
-   */
-  verifyUrl?: string;
-  /** DCR client storage URI (required for self-hosted mode) */
-  storeUri?: string;
-  /** OAuth client ID for Google APIs */
-  clientId: string;
-  /** OAuth client secret (optional for public clients) */
-  clientSecret?: string;
-  /** OAuth scopes to request */
-  scope: string;
-  /** Logger instance */
-  logger?: Logger;
-}
+export type OAuthConfig =
+  | {
+      auth: 'loopback-oauth' | 'service-account';
+      clientId: string;
+      /** Optional for public clients */
+      clientSecret?: string;
+      /** No browser interaction when true */
+      headless: boolean;
+      /** Defaults to ephemeral loopback */
+      redirectUri?: string;
+      /** Required when auth === 'service-account' */
+      serviceAccountKeyFile?: string;
+    }
+  | {
+      /** An authorization server signs people in; no Google client of this server's own is involved. */
+      auth: 'authorization-server';
+      authorizationServer: AuthorizationServerConfig;
+    };
 
 /**
  * Configuration for loopback OAuth client
@@ -133,10 +101,6 @@ export interface AuthContext {
    * Account being used (for logging, debugging)
    */
   accountId: string;
-
-  /**
-   * User ID (multi-tenant only)
-   */
 
   /**
    * Additional metadata (e.g., service account email)

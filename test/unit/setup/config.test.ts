@@ -1,8 +1,15 @@
 import '../../lib/env-loader.ts';
-import { type DcrConfig, type OAuthConfig, parseConfig, parseDcrConfig, ServiceAccountProvider } from '@mcp-z/oauth-google';
+import { type OAuthConfig, parseConfig, ServiceAccountProvider } from '@mcp-z/oauth-google';
 import assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
+import type { LocalOAuthConfig } from '../../lib/config.ts';
+
+/** The configuration of the modes with a Google client of their own. */
+const local = (config: OAuthConfig): LocalOAuthConfig => {
+  assert.notStrictEqual(config.auth, 'authorization-server');
+  return config as LocalOAuthConfig;
+};
 
 describe('parseConfig', () => {
   describe('Environment variables', () => {
@@ -12,7 +19,7 @@ describe('parseConfig', () => {
         GOOGLE_CLIENT_SECRET: 'test-client-secret',
       };
 
-      const config = parseConfig([], env);
+      const config = local(parseConfig([], env));
 
       assert.strictEqual(config.clientId, 'test-client-id.apps.googleusercontent.com');
       assert.strictEqual(config.clientSecret, 'test-client-secret');
@@ -23,7 +30,7 @@ describe('parseConfig', () => {
         GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
       };
 
-      const config = parseConfig([], env);
+      const config = local(parseConfig([], env));
 
       assert.strictEqual(config.clientId, 'test-client-id.apps.googleusercontent.com');
       assert.strictEqual(config.clientSecret, undefined);
@@ -58,7 +65,7 @@ describe('parseConfig', () => {
         GOOGLE_CLIENT_SECRET: undefined,
       };
 
-      const config = parseConfig([], env);
+      const config = local(parseConfig([], env));
 
       assert.strictEqual(config.clientId, 'test-client-id.apps.googleusercontent.com');
       assert.strictEqual(config.clientSecret, undefined);
@@ -68,14 +75,14 @@ describe('parseConfig', () => {
   describe('Default values', () => {
     it('defaults to loopback-oauth auth mode', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id' };
-      const config = parseConfig([], env);
+      const config = local(parseConfig([], env));
 
       assert.strictEqual(config.auth, 'loopback-oauth');
     });
 
     it('defaults headless to false when not specified', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id' };
-      const config = parseConfig([], env);
+      const config = local(parseConfig([], env));
 
       assert.strictEqual(config.headless, false);
     });
@@ -84,28 +91,28 @@ describe('parseConfig', () => {
   describe('CLI arguments', () => {
     it('parses --headless flag', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id' };
-      const config = parseConfig(['--headless'], env);
+      const config = local(parseConfig(['--headless'], env));
 
       assert.strictEqual(config.headless, true);
     });
 
     it('parses --redirect-uri', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id' };
-      const config = parseConfig(['--redirect-uri=https://api.example.com/callback'], env);
+      const config = local(parseConfig(['--redirect-uri=https://api.example.com/callback'], env));
 
       assert.strictEqual(config.redirectUri, 'https://api.example.com/callback');
     });
 
     it('CLI --headless overrides env HEADLESS', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id', HEADLESS: 'false' };
-      const config = parseConfig(['--headless'], env);
+      const config = local(parseConfig(['--headless'], env));
 
       assert.strictEqual(config.headless, true);
     });
 
     it('CLI --redirect-uri overrides env REDIRECT_URI', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id', REDIRECT_URI: 'http://localhost:3000/old' };
-      const config = parseConfig(['--redirect-uri=http://localhost:8080/oauth/callback'], env);
+      const config = local(parseConfig(['--redirect-uri=http://localhost:8080/oauth/callback'], env));
 
       assert.strictEqual(config.redirectUri, 'http://localhost:8080/oauth/callback');
     });
@@ -114,14 +121,14 @@ describe('parseConfig', () => {
   describe('Environment variable fallbacks', () => {
     it('uses HEADLESS env var', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id', HEADLESS: 'true' };
-      const config = parseConfig([], env);
+      const config = local(parseConfig([], env));
 
       assert.strictEqual(config.headless, true);
     });
 
     it('uses REDIRECT_URI env var', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id', REDIRECT_URI: 'http://localhost:8080/oauth/callback' };
-      const config = parseConfig([], env);
+      const config = local(parseConfig([], env));
 
       assert.strictEqual(config.redirectUri, 'http://localhost:8080/oauth/callback');
     });
@@ -131,14 +138,14 @@ describe('parseConfig', () => {
     describe('Valid modes', () => {
       it('parses --auth=loopback-oauth', () => {
         const env = { GOOGLE_CLIENT_ID: 'test-id' };
-        const config = parseConfig(['--auth=loopback-oauth'], env);
+        const config = local(parseConfig(['--auth=loopback-oauth'], env));
 
         assert.strictEqual(config.auth, 'loopback-oauth');
       });
 
       it('parses --auth=service-account', () => {
         const env = { GOOGLE_CLIENT_ID: 'test-id', GOOGLE_SERVICE_ACCOUNT_KEY_FILE: '/path/to/key.json' };
-        const config = parseConfig(['--auth=service-account'], env);
+        const config = local(parseConfig(['--auth=service-account'], env));
 
         assert.strictEqual(config.auth, 'service-account');
       });
@@ -157,14 +164,14 @@ describe('parseConfig', () => {
     describe('AUTH_MODE environment variable', () => {
       it('uses AUTH_MODE env var', () => {
         const env = { GOOGLE_CLIENT_ID: 'test-id', AUTH_MODE: 'loopback-oauth' };
-        const config = parseConfig([], env);
+        const config = local(parseConfig([], env));
 
         assert.strictEqual(config.auth, 'loopback-oauth');
       });
 
       it('CLI --auth overrides AUTH_MODE env var', () => {
         const env = { GOOGLE_CLIENT_ID: 'test-id', AUTH_MODE: 'loopback-oauth', GOOGLE_SERVICE_ACCOUNT_KEY_FILE: '/path/to/key.json' };
-        const config = parseConfig(['--auth=service-account'], env);
+        const config = local(parseConfig(['--auth=service-account'], env));
 
         assert.strictEqual(config.auth, 'service-account');
       });
@@ -178,60 +185,28 @@ describe('parseConfig', () => {
         GOOGLE_CLIENT_SECRET: 'test-secret',
       };
 
-      const config: OAuthConfig = parseConfig([], env);
+      const config = local(parseConfig([], env));
 
       // Type assertions - should compile without errors
       assert.ok(typeof config.clientId === 'string');
       assert.ok(typeof config.clientSecret === 'string' || config.clientSecret === undefined);
-      assert.ok(config.auth === 'loopback-oauth' || config.auth === 'service-account' || config.auth === 'dcr');
+      assert.ok(config.auth === 'loopback-oauth' || config.auth === 'service-account');
       assert.ok(typeof config.headless === 'boolean');
       assert.ok(typeof config.redirectUri === 'string' || config.redirectUri === undefined);
     });
   });
 
   describe('Transport validation', () => {
-    it('allows DCR mode with HTTP transport', () => {
-      const env = { GOOGLE_CLIENT_ID: 'test-id' };
-      const config = parseConfig(['--auth=dcr'], env, 'http');
-
-      assert.strictEqual(config.auth, 'dcr');
-    });
-
-    it('allows DCR mode when transport not specified', () => {
-      const env = { GOOGLE_CLIENT_ID: 'test-id' };
-      const config = parseConfig(['--auth=dcr'], env);
-
-      assert.strictEqual(config.auth, 'dcr');
-    });
-
-    it('throws error for DCR mode with stdio transport', () => {
-      const env = { GOOGLE_CLIENT_ID: 'test-id' };
-
-      assert.throws(() => parseConfig(['--auth=dcr'], env, 'stdio'), {
-        name: 'Error',
-        message: 'DCR authentication mode requires HTTP transport. DCR is not supported with stdio transport.',
-      });
-    });
-
-    it('throws error for DCR mode via AUTH_MODE env var with stdio transport', () => {
-      const env = { GOOGLE_CLIENT_ID: 'test-id', AUTH_MODE: 'dcr' };
-
-      assert.throws(() => parseConfig([], env, 'stdio'), {
-        name: 'Error',
-        message: 'DCR authentication mode requires HTTP transport. DCR is not supported with stdio transport.',
-      });
-    });
-
     it('allows loopback-oauth mode with stdio transport', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id' };
-      const config = parseConfig(['--auth=loopback-oauth'], env, 'stdio');
+      const config = local(parseConfig(['--auth=loopback-oauth'], env, { type: 'stdio' }));
 
       assert.strictEqual(config.auth, 'loopback-oauth');
     });
 
     it('allows service-account mode with stdio transport', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id', GOOGLE_SERVICE_ACCOUNT_KEY_FILE: '/path/to/key.json' };
-      const config = parseConfig(['--auth=service-account'], env, 'stdio');
+      const config = local(parseConfig(['--auth=service-account'], env, { type: 'stdio' }));
 
       assert.strictEqual(config.auth, 'service-account');
     });
@@ -271,7 +246,7 @@ describe('parseConfig', () => {
           GOOGLE_CLIENT_ID: 'test-client-id',
           GOOGLE_SERVICE_ACCOUNT_KEY_FILE: './service-account.json',
         };
-        const config = parseConfig(['--auth=service-account'], env);
+        const config = local(parseConfig(['--auth=service-account'], env));
 
         // Config should have the key file path
         assert.ok(config.serviceAccountKeyFile, 'serviceAccountKeyFile should be present');
@@ -304,210 +279,76 @@ describe('parseConfig', () => {
   });
 });
 
-describe('parseDcrConfig', () => {
-  const testScope = 'https://www.googleapis.com/auth/spreadsheets';
+describe('parseConfig: --auth=authorization-server', () => {
+  const HTTP = { type: 'http' as const, port: 3000 };
+  const args = ['--auth=authorization-server', '--authorization-server-url=https://auth.example.com', '--authorization-server-client-id=mcp-google'];
+  const env = { AUTHORIZATION_SERVER_CLIENT_SECRET: 'the-secret-value' };
 
-  describe('Valid configurations', () => {
-    it('parses valid self-hosted mode with all environment variables', () => {
-      const env = {
-        DCR_MODE: 'self-hosted',
-        DCR_STORE_URI: 'file://.dcr.json',
-        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-        GOOGLE_CLIENT_SECRET: 'test-client-secret',
-      };
+  it('returns the authorization server settings and needs no Google client id or secret', () => {
+    const config = parseConfig(args, env, HTTP);
+    assert.strictEqual(config.auth, 'authorization-server');
+    assert.ok(config.auth === 'authorization-server');
+    assert.deepStrictEqual(config.authorizationServer, { issuer: 'https://auth.example.com', resource: 'http://localhost:3000/mcp', clientId: 'mcp-google', clientSecret: 'the-secret-value' });
+    assert.ok(!('clientId' in config), "no Google client of this server's own");
+  });
 
-      const config = parseDcrConfig([], env, testScope);
-
-      assert.strictEqual(config.mode, 'self-hosted');
-      assert.strictEqual(config.storeUri, 'file://.dcr.json');
-      assert.strictEqual(config.clientId, 'test-client-id.apps.googleusercontent.com');
-      assert.strictEqual(config.clientSecret, 'test-client-secret');
-      assert.strictEqual(config.scope, testScope);
-      assert.strictEqual(config.verifyUrl, undefined);
-    });
-
-    it('parses valid external mode with verifyUrl', () => {
-      const env = {
-        DCR_MODE: 'external',
-        DCR_VERIFY_URL: 'https://auth.example.com/oauth/verify',
-        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-        GOOGLE_CLIENT_SECRET: 'test-client-secret',
-      };
-
-      const config = parseDcrConfig([], env, testScope);
-
-      assert.strictEqual(config.mode, 'external');
-      assert.strictEqual(config.verifyUrl, 'https://auth.example.com/oauth/verify');
-      assert.strictEqual(config.clientId, 'test-client-id.apps.googleusercontent.com');
-      assert.strictEqual(config.clientSecret, 'test-client-secret');
-      assert.strictEqual(config.scope, testScope);
-      assert.strictEqual(config.storeUri, undefined);
-    });
-
-    it('parses config with optional client secret omitted', () => {
-      const env = {
-        DCR_MODE: 'self-hosted',
-        DCR_STORE_URI: 'file://.dcr.json',
-        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-      };
-
-      const config = parseDcrConfig([], env, testScope);
-
-      assert.strictEqual(config.clientId, 'test-client-id.apps.googleusercontent.com');
-      assert.strictEqual(config.clientSecret, undefined);
+  it('reads the mode from AUTH_MODE, the address from BASE_URL, and the optional settings', () => {
+    const config = parseConfig(
+      ['--authorization-server-audience=api://the-api', '--token-exchange-url=https://auth.example.com/exchange', '--token-exchange-params=connection=google-oauth2&grant_type=urn:example:exchange', '--token-exchange-token-field=assertion'],
+      { ...env, AUTH_MODE: 'authorization-server', AUTHORIZATION_SERVER_URL: 'https://auth.example.com', AUTHORIZATION_SERVER_CLIENT_ID: 'c', BASE_URL: 'https://mcp.example.com' },
+      HTTP
+    );
+    assert.ok(config.auth === 'authorization-server');
+    assert.strictEqual(config.authorizationServer.resource, 'https://mcp.example.com/mcp');
+    assert.strictEqual(config.authorizationServer.audience, 'api://the-api');
+    assert.deepStrictEqual(config.authorizationServer.tokenExchange, {
+      endpoint: 'https://auth.example.com/exchange',
+      grantType: 'urn:example:exchange',
+      subjectTokenField: 'assertion',
+      parameters: { connection: 'google-oauth2' },
     });
   });
 
-  describe('Default values', () => {
-    it('defaults to self-hosted mode when DCR_MODE not specified', () => {
-      const env = {
-        DCR_STORE_URI: 'file://.dcr.json',
-        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-      };
-
-      const config = parseDcrConfig([], env, testScope);
-
-      assert.strictEqual(config.mode, 'self-hosted');
-      assert.strictEqual(config.storeUri, 'file://.dcr.json');
-    });
+  it('refuses to start, naming the setting, when one is missing, empty, secret as CLI arg, non-HTTP, or --auth=dcr or a removed setting is used', () => {
+    assert.throws(() => parseConfig(args.slice(0, 2), env, HTTP), /--authorization-server-client-id/);
+    assert.throws(() => parseConfig(args, {}, HTTP), /AUTHORIZATION_SERVER_CLIENT_SECRET/);
+    assert.throws(() => parseConfig([...args, '--authorization-server-client-secret=nope'], env, HTTP), /AUTHORIZATION_SERVER_CLIENT_SECRET/);
+    assert.throws(() => parseConfig([...args, '--authorization-server-audience='], env, HTTP), /--authorization-server-audience/);
+    assert.throws(() => parseConfig([...args, '--authorization-server-audience'], env, HTTP), /--authorization-server-audience/);
+    assert.throws(() => parseConfig(args, { ...env, AUTHORIZATION_SERVER_AUDIENCE: '' }, HTTP), /AUTHORIZATION_SERVER_AUDIENCE/);
+    assert.throws(() => parseConfig(args, env, { type: 'stdio' }), /HTTP transport/);
+    assert.throws(() => parseConfig(args, env), /HTTP transport/);
+    assert.throws(() => parseConfig(['--auth=dcr'], { GOOGLE_CLIENT_ID: 'id' }, HTTP), /--auth=dcr.*--auth=authorization-server/);
+    assert.throws(() => parseConfig([], { GOOGLE_CLIENT_ID: 'id', AUTH_MODE: 'dcr' }, HTTP), /--auth=dcr.*--auth=authorization-server/);
+    assert.throws(() => parseConfig([], { GOOGLE_CLIENT_ID: 'id', DCR_MODE: 'external' }, HTTP), /DCR_MODE.*--auth=authorization-server/);
+    assert.throws(() => parseConfig([], { GOOGLE_CLIENT_ID: 'id', DCR_STORE_URI: 'file:///x' }, HTTP), /DCR_STORE_URI.*--auth=authorization-server/);
+    assert.throws(() => parseConfig([], { GOOGLE_CLIENT_ID: 'id', DCR_VERIFY_URL: 'https://x.example.com' }, HTTP), /DCR_VERIFY_URL.*--auth=authorization-server/);
+    assert.throws(() => parseConfig(['--dcr-mode=external'], { GOOGLE_CLIENT_ID: 'id' }), /--dcr-mode.*--auth=authorization-server/);
+    assert.throws(() => parseConfig(['--dcr-store-uri=file:///x'], { GOOGLE_CLIENT_ID: 'id' }), /--dcr-store-uri.*--auth=authorization-server/);
+    assert.throws(() => parseConfig(['--dcr-verify-url=https://x.example.com'], { GOOGLE_CLIENT_ID: 'id' }), /--dcr-verify-url.*--auth=authorization-server/);
   });
 
-  describe('CLI arguments override environment variables', () => {
-    it('CLI --dcr-mode overrides DCR_MODE env var', () => {
-      const env = {
-        DCR_MODE: 'self-hosted',
-        DCR_STORE_URI: 'file://.dcr.json',
-        DCR_VERIFY_URL: 'https://auth.example.com/oauth/verify',
-        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-      };
-
-      const config = parseDcrConfig(['--dcr-mode=external'], env, testScope);
-
-      assert.strictEqual(config.mode, 'external');
-      assert.strictEqual(config.verifyUrl, 'https://auth.example.com/oauth/verify');
-    });
-
-    it('CLI --dcr-verify-url overrides DCR_VERIFY_URL env var', () => {
-      const env = {
-        DCR_MODE: 'external',
-        DCR_VERIFY_URL: 'https://old.example.com/verify',
-        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-      };
-
-      const config = parseDcrConfig(['--dcr-verify-url=https://new.example.com/verify'], env, testScope);
-
-      assert.strictEqual(config.verifyUrl, 'https://new.example.com/verify');
-    });
-
-    it('CLI --dcr-store-uri overrides DCR_STORE_URI env var', () => {
-      const env = {
-        DCR_MODE: 'self-hosted',
-        DCR_STORE_URI: 'file://old-path/store.json',
-        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-      };
-
-      const config = parseDcrConfig(['--dcr-store-uri=file://new-path/store.json'], env, testScope);
-
-      assert.strictEqual(config.storeUri, 'file://new-path/store.json');
-    });
+  it('refuses the settings in any other mode, including the default, by argument or environment, and never shows the secret', () => {
+    assert.throws(() => parseConfig(['--authorization-server-url=https://auth.example.com'], { GOOGLE_CLIENT_ID: 'id' }, HTTP), /only used with --auth=authorization-server/);
+    assert.throws(() => parseConfig(['--auth=loopback-oauth'], { GOOGLE_CLIENT_ID: 'id', TOKEN_EXCHANGE_URL: 'https://auth.example.com/t' }, HTTP), /TOKEN_EXCHANGE_URL is only used with --auth=authorization-server/);
+    assert.throws(
+      () => parseConfig([], { GOOGLE_CLIENT_ID: 'id', AUTHORIZATION_SERVER_CLIENT_SECRET: 'the-secret-value' }, HTTP),
+      (error: unknown) => error instanceof Error && /AUTHORIZATION_SERVER_CLIENT_SECRET/.test(error.message) && !error.message.includes('the-secret-value')
+    );
   });
 
-  describe('Invalid mode value', () => {
-    it('throws error for invalid --dcr-mode value', () => {
-      const env = {
-        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-      };
-
-      assert.throws(() => parseDcrConfig(['--dcr-mode=invalid'], env, testScope), {
-        name: 'Error',
-        message: 'Invalid --dcr-mode value: "invalid". Valid values: self-hosted, external',
-      });
-    });
-
-    it('throws error for invalid DCR_MODE env var', () => {
-      const env = {
-        DCR_MODE: 'invalid',
-        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-      };
-
-      assert.throws(() => parseDcrConfig([], env, testScope), {
-        name: 'Error',
-        message: 'Invalid --dcr-mode value: "invalid". Valid values: self-hosted, external',
-      });
-    });
+  it('refuses --auth given without a value, and an invalid --auth value', () => {
+    assert.throws(() => parseConfig(['--auth'], { GOOGLE_CLIENT_ID: 'id' }, HTTP), /--auth is empty or has no value/);
+    assert.throws(() => parseConfig(['--auth=external'], { GOOGLE_CLIENT_ID: 'id' }, HTTP), /Invalid --auth value: "external".*authorization-server/);
   });
 
-  describe('Mode-specific required field validation', () => {
-    it('throws error when verifyUrl missing in external mode', () => {
-      const env = {
-        DCR_MODE: 'external',
-        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
-      };
-
-      assert.throws(() => parseDcrConfig([], env, testScope), {
-        name: 'Error',
-        message: 'DCR external mode requires --dcr-verify-url or DCR_VERIFY_URL environment variable',
-      });
-    });
-
-    it('throws error when GOOGLE_CLIENT_ID is missing', () => {
-      const env = {
-        DCR_MODE: 'self-hosted',
-        DCR_STORE_URI: 'file://.dcr.json',
-      };
-
-      assert.throws(() => parseDcrConfig([], env, testScope), {
-        name: 'Error',
-        message: 'Environment variable GOOGLE_CLIENT_ID is required for DCR configuration',
-      });
-    });
-
-    it('throws error when GOOGLE_CLIENT_ID is empty string', () => {
-      const env = {
-        DCR_MODE: 'self-hosted',
-        DCR_STORE_URI: 'file://.dcr.json',
-        GOOGLE_CLIENT_ID: '',
-      };
-
-      assert.throws(() => parseDcrConfig([], env, testScope), {
-        name: 'Error',
-        message: 'Environment variable GOOGLE_CLIENT_ID is required for DCR configuration',
-      });
-    });
+  it("does not look at other programs' variables", () => {
+    assert.strictEqual(parseConfig([], { GOOGLE_CLIENT_ID: 'id', TOKEN_EXCHANGE_SECRET: 'x', AUTHORIZATION_SERVER_PORT: '1' }, HTTP).auth, 'loopback-oauth');
   });
 
-  describe('Type structure', () => {
-    it('returns correct type structure for self-hosted mode', () => {
-      const env = {
-        DCR_MODE: 'self-hosted',
-        DCR_STORE_URI: 'file://.dcr.json',
-        GOOGLE_CLIENT_ID: 'test-client-id',
-        GOOGLE_CLIENT_SECRET: 'test-secret',
-      };
-
-      const config: DcrConfig = parseDcrConfig([], env, testScope);
-
-      // Type assertions - should compile without errors
-      assert.ok(config.mode === 'self-hosted' || config.mode === 'external');
-      assert.ok(typeof config.verifyUrl === 'string' || config.verifyUrl === undefined);
-      assert.ok(typeof config.storeUri === 'string' || config.storeUri === undefined);
-      assert.ok(typeof config.clientId === 'string');
-      assert.ok(typeof config.clientSecret === 'string' || config.clientSecret === undefined);
-      assert.ok(typeof config.scope === 'string');
-    });
-
-    it('returns correct type structure for external mode', () => {
-      const env = {
-        DCR_MODE: 'external',
-        DCR_VERIFY_URL: 'https://auth.example.com/oauth/verify',
-        GOOGLE_CLIENT_ID: 'test-client-id',
-      };
-
-      const config: DcrConfig = parseDcrConfig([], env, testScope);
-
-      assert.strictEqual(config.mode, 'external');
-      assert.strictEqual(typeof config.verifyUrl, 'string');
-      assert.strictEqual(config.storeUri, undefined);
-    });
+  it('rejects a non-object transport (such as a v2.6.5 string) with a clear error naming the expected shape', () => {
+    for (const bad of ['stdio', 'http', null, { type: 'ws' }] as unknown[]) {
+      assert.throws(() => parseConfig([], { GOOGLE_CLIENT_ID: 'id' }, bad as never), /Invalid transport: expected \{ type: 'stdio' \| 'http', port\?: number \}/);
+    }
   });
 });

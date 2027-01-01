@@ -14,13 +14,10 @@ import './env-loader.ts';
 import Keyv from 'keyv';
 import { KeyvFile } from 'keyv-file';
 import * as path from 'path';
-import { requiredEnv } from 'portable-env';
 import { fileURLToPath } from 'url';
 import { LoopbackOAuthProvider } from '../../src/providers/loopback-oauth.ts';
-import { createConfig } from '../../src/setup/config.ts';
+import { createConfig } from './config.ts';
 import { GOOGLE_SCOPE } from './constants.ts';
-import { loadDcrTokens } from './dcr-token-helper.ts';
-import { setupDcrToken } from './setup-dcr-token.ts';
 import { logger } from './test-utils.ts';
 
 const config = createConfig();
@@ -74,112 +71,6 @@ async function setupToken(): Promise<void> {
   console.log(`📧 Authenticated as: ${email}`);
   console.log(`📁 Token saved to: ${tokenStorePath}`);
   console.log('');
-
-  // Step 2: Generate DCR token
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  console.log('Step 2/2: DCR OAuth Flow');
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  console.log('');
-
-  // Get DCR-specific credentials from environment
-  // DCR uses a DIFFERENT client (Web app with confidential client) than loopback (Desktop app)
-  const dcrClientId = process.env.GOOGLE_TEST_DCR_CLIENT_ID;
-
-  if (!dcrClientId) {
-    console.log('⚠️  Skipping DCR token setup - GOOGLE_TEST_DCR_CLIENT_ID not set');
-    console.log('   Set GOOGLE_TEST_DCR_CLIENT_ID and GOOGLE_TEST_DCR_CLIENT_SECRET in .env.test to enable DCR testing');
-    console.log('');
-  } else {
-    const dcrClientSecret = requiredEnv('GOOGLE_TEST_DCR_CLIENT_SECRET');
-    // Check for existing DCR tokens
-    let existingDcrToken = await loadDcrTokens();
-
-    // Try to refresh if token exists but is expired
-    if (existingDcrToken && existingDcrToken.providerExpiresAt <= Date.now()) {
-      console.log('⚠️  Existing DCR token expired. Attempting to refresh...');
-      console.log('');
-
-      try {
-        // Refresh the Google access token
-        const tokenUrl = 'https://oauth2.googleapis.com/token';
-        const params: Record<string, string> = {
-          refresh_token: existingDcrToken.providerRefreshToken,
-          client_id: dcrClientId,
-          grant_type: 'refresh_token',
-        };
-        if (dcrClientSecret) {
-          params.client_secret = dcrClientSecret;
-        }
-
-        const response = await fetch(tokenUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams(params).toString(),
-        });
-
-        if (response.ok) {
-          const tokenResponse = (await response.json()) as {
-            access_token: string;
-            refresh_token?: string;
-            expires_in?: number;
-          };
-
-          // Update stored token with refreshed access token
-          const dcrTokenPath = path.join(process.cwd(), '.tokens/dcr.json');
-          const dcrStore = new Keyv({
-            store: new KeyvFile({ filename: dcrTokenPath }),
-          });
-
-          existingDcrToken.providerAccessToken = tokenResponse.access_token;
-          existingDcrToken.providerRefreshToken = tokenResponse.refresh_token || existingDcrToken.providerRefreshToken;
-          existingDcrToken.providerExpiresAt = Date.now() + (tokenResponse.expires_in ?? 3600) * 1000;
-
-          await dcrStore.set('google', existingDcrToken);
-
-          console.log('✅ DCR token refreshed successfully!');
-          console.log('');
-        } else {
-          console.log('⚠️  Token refresh failed. Starting new OAuth flow...');
-          console.log('');
-          existingDcrToken = undefined; // Force new OAuth flow
-        }
-      } catch (error) {
-        console.log('⚠️  Token refresh error:', error instanceof Error ? error.message : String(error));
-        console.log('   Starting new OAuth flow...');
-        console.log('');
-        existingDcrToken = undefined; // Force new OAuth flow
-      }
-    }
-
-    if (existingDcrToken && existingDcrToken.providerExpiresAt > Date.now()) {
-      console.log('✅ Valid DCR token available!');
-      console.log(`   Client ID: ${existingDcrToken.clientId}`);
-      console.log('');
-    } else {
-      const dcrOptions: Parameters<typeof setupDcrToken>[0] = {
-        clientId: dcrClientId,
-        scope: GOOGLE_SCOPE,
-        logger,
-      };
-      if (dcrClientSecret) {
-        dcrOptions.clientSecret = dcrClientSecret;
-      }
-      await setupDcrToken(dcrOptions);
-    }
-  }
-
-  console.log('');
-
-  // Final summary
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  console.log('✅ All tokens generated successfully!');
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  console.log('');
-  console.log(`📧 Loopback: ${email}`);
-  console.log(`📁 Loopback tokens: ${tokenStorePath}`);
-  console.log('📁 DCR tokens: .tokens/dcr.json');
-  console.log('');
-  console.log('Run `npm test` to verify the loopback and DCR flows');
 }
 
 // Run if executed directly

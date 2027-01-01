@@ -55,32 +55,54 @@ describe('unit/loopback-oauth-callbacks', () => {
       assertRejected(outcome, /No authorization code received/);
     });
 
-    it('rejects the waiting call when the callback has no state', async () => {
+    it('returns 400 and keeps listening when the callback has no state', async () => {
       const store = new Keyv();
       const provider = new LoopbackOAuthProvider({ ...baseConfig, logger, tokenStore: store });
-      const { callback, outcome } = await startSignIn(provider);
-      callback.searchParams.delete('state');
-      callback.searchParams.set('code', 'some-code');
+      const { callback, state, outcome } = await startSignIn(provider);
+      const missingState = new URL(callback.toString());
+      missingState.searchParams.delete('state');
+      missingState.searchParams.set('code', 'some-code');
 
-      const response = await fetch(callback);
+      const response = await fetch(missingState);
       await response.text();
 
       assert.strictEqual(response.status, 400);
-      assertRejected(outcome, /Missing state parameter/);
+      assert.ok(!outcome.settled, 'a callback with no state must not abort the waiting flow');
+
+      // Prove the server stayed alive for the real state.
+      const realCancel = new URL(callback.toString());
+      realCancel.searchParams.set('state', state);
+      realCancel.searchParams.set('error', 'access_denied');
+      const followUp = await fetch(realCancel);
+      await followUp.text();
+      assert.strictEqual(followUp.status, 400);
+      await waitFor('the loopback outcome to settle', () => (outcome.settled ? true : undefined));
+      assertRejected(outcome, /access_denied/);
     });
 
-    it('rejects the waiting call, once and without a stale entry, when the callback state is not the flow state', async () => {
+    it('returns 400 and keeps listening when the callback state is not the flow state', async () => {
       const store = new Keyv();
       const provider = new LoopbackOAuthProvider({ ...baseConfig, logger, tokenStore: store });
-      const { callback, outcome } = await startSignIn(provider);
-      callback.searchParams.set('state', 'some-other-state');
-      callback.searchParams.set('code', 'some-code');
+      const { callback, state, outcome } = await startSignIn(provider);
+      const wrongState = new URL(callback.toString());
+      wrongState.searchParams.set('state', 'some-other-state');
+      wrongState.searchParams.set('code', 'some-code');
 
-      const response = await fetch(callback);
+      const response = await fetch(wrongState);
       await response.text();
 
-      assert.strictEqual(response.status, 500);
-      assertRejected(outcome, /Invalid or expired OAuth state/);
+      assert.strictEqual(response.status, 400);
+      assert.ok(!outcome.settled, 'a callback with a wrong state must not abort the waiting flow');
+
+      // Prove the server stayed alive for the real state.
+      const realCancel = new URL(callback.toString());
+      realCancel.searchParams.set('state', state);
+      realCancel.searchParams.set('error', 'access_denied');
+      const followUp = await fetch(realCancel);
+      await followUp.text();
+      assert.strictEqual(followUp.status, 400);
+      await waitFor('the loopback outcome to settle', () => (outcome.settled ? true : undefined));
+      assertRejected(outcome, /access_denied/);
       assert.strictEqual((provider as unknown as { callbackFailures: Map<string, Error> }).callbackFailures.size, 0, 'the failure is consumed by the waiter');
     });
 
