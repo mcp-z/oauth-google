@@ -126,6 +126,21 @@ describe('parseConfig', () => {
       assert.strictEqual(config.headless, true);
     });
 
+    it('refuses an argument without a value', () => {
+      for (const name of ['redirect-uri', 'service-account-key-file']) {
+        for (const args of [[`--${name}=`], [`--${name}`], [`--${name}`, '--headless']]) assert.throws(() => parseConfig(args, { GOOGLE_CLIENT_ID: 'test-id' }), new RegExp(`--${name} is empty or has no value`));
+      }
+    });
+
+    it('refuses a value for --headless and --no-headless', () => {
+      for (const arg of ['--headless=', '--headless=true', '--no-headless=', '--no-headless=true']) assert.throws(() => parseConfig([arg], { GOOGLE_CLIENT_ID: 'test-id' }), /do not pass a value/);
+    });
+
+    it('takes an empty REDIRECT_URI as not set', () => {
+      const env = { GOOGLE_CLIENT_ID: 'test-id' };
+      assert.deepStrictEqual(parseConfig([], { ...env, REDIRECT_URI: '' }), parseConfig([], env));
+    });
+
     it('uses REDIRECT_URI env var', () => {
       const env = { GOOGLE_CLIENT_ID: 'test-id', REDIRECT_URI: 'http://localhost:8080/oauth/callback' };
       const config = local(parseConfig([], env));

@@ -128,6 +128,12 @@ export function parseConfig(args: string[], env: Record<string, string | undefin
     allowPositionals: true,
   });
 
+  for (const name of ['redirect-uri', 'service-account-key-file'] as const) {
+    const value = values[name];
+    // parseArgs gives true for a last argument without a value, and takes a following option as the value.
+    if (value !== undefined && (typeof value !== 'string' || value.trim() === '' || value.startsWith('--'))) throw new Error(`--${name} is empty or has no value: give it a value (--${name}=<value>) or remove it`);
+  }
+
   const authArg = typeof values.auth === 'string' ? values.auth : undefined;
   const envAuthMode = env.AUTH_MODE;
   const mode = authArg || envAuthMode;
@@ -137,13 +143,13 @@ export function parseConfig(args: string[], env: Record<string, string | undefin
   if (auth === 'authorization-server') throw new Error('unreachable: authorization-server is read above');
 
   const cliRedirectUri = typeof values['redirect-uri'] === 'string' ? values['redirect-uri'] : undefined;
-  const envRedirectUri = env.REDIRECT_URI;
+  const envRedirectUri = env.REDIRECT_URI || undefined;
   const redirectUri = cliRedirectUri ?? envRedirectUri;
   if (redirectUri && transport?.type === 'stdio') {
     throw new Error('REDIRECT_URI requires HTTP transport. The OAuth callback must be served over HTTP.');
   }
 
-  if (typeof values.headless === 'string') throw new Error('Use --headless or --no-headless (do not pass a value)');
+  if (typeof values.headless === 'string' || typeof values['no-headless'] === 'string') throw new Error('Use --headless or --no-headless (do not pass a value)');
   const cliHeadless = values['no-headless'] ? false : values.headless === true ? true : undefined;
   const envHeadless = env.HEADLESS === 'true' ? true : env.HEADLESS === 'false' ? false : undefined;
   const headless = cliHeadless ?? envHeadless ?? redirectUri !== undefined;
